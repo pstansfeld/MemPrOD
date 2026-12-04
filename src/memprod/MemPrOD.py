@@ -11,6 +11,7 @@ from functools import partial
 import matplotlib.pyplot as plt
 import time
 from mempro import MemPrO as ori
+from mempro import structure_io
 import argparse
 import subprocess
 import shutil
@@ -57,6 +58,15 @@ def contact_weight(distance_nm):
 #membranes' maps share the input's frame. The membrane at -z goes to Inner/ (Insane4MemPrO -def, the -l/-u
 #membrane), the one at +z to Outer/ (-def_o, the -lo/-uo membrane); each records its centre in Membrane_centre.npz.
 DM_MARGIN = 40.0  #A beyond each membrane's half thickness that is kept
+
+#A .gro or .cif input (MemPrO's reader: mempro.structure_io) is written as a PDB in out_dir, which is used from then on.
+#Residues MemPrO knows (with any -res) are the protein; the rest of a .gro (solvent, ions, lipids) is left out
+def input_as_pdb(args,out_dir):
+	try:
+		args.file_name = structure_io.as_pdb(args.file_name,out_dir,list(ori.Reses))
+	except (ValueError,IndexError) as err:
+		raise SystemExit("ERROR: Could not read "+args.file_name+": "+str(err)) from err
+	return args.file_name
 
 #MemPrO's dummy membrane and PG layer beads, which are not part of the protein
 def is_dummy(line):
@@ -316,7 +326,7 @@ def main():
 	
 	#Reading command line args
 	parser = argparse.ArgumentParser(prog="MemPrOD",description="This is a program for the prediction of deformations caused by membrane proteins.")
-	parser.add_argument("-f", "--file_name",help = "Input file name (.pdb)")
+	parser.add_argument("-f", "--file_name",help = "Input file name (.pdb, .gro or .cif/.mmcif)")
 	parser.add_argument("-o","--output",help="Name of the output directory (Default: Deformations)")
 	parser.add_argument("-ni","--iters",help="Number of minimisation iterations (Default: 300)")
 	parser.set_defaults(iters=300)
@@ -472,6 +482,8 @@ def main():
 			shutil.rmtree(orient_dir)
 		os.mkdir(orient_dir)
 	
+	fn = input_as_pdb(args,orient_dir)
+
 	#MemPrO's oriented structure can be given as it is: its dummy membrane is left out
 	if(any(is_dummy(l) for l in open(fn))):
 		print("Leaving out MemPrO's dummy membrane beads")
