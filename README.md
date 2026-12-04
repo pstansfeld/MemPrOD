@@ -27,7 +27,7 @@ MemPrOD can be run without installing anything locally, using the [MemPrO Colab 
 
 ## Outputs
 
-MemPrOD is intended to run on either CG or atomistic PDB files of an oriented protein, e.g. `oriented_rank_1.pdb` from MemPrO, or `oriented.pdb` from MemPrO `-sl`. MemPrO's dummy membrane (`DUM`) beads are left out automatically; the protein without them is written to `protein.pdb` in the output folder. From an `oriented.pdb` written by MemPrO `-sl`, the membrane thickness (`-mt`) and, for a double membrane, the distance between the membranes and the outer thickness (`-dm`, `-mt_o`) are read from its `REMARK MemPrO` lines unless given on the command line.
+MemPrOD is intended to run on either CG or atomistic PDB (or `.gro`/`.cif`) files of an oriented protein, e.g. `oriented_rank_1.pdb` from MemPrO, or `oriented.pdb` from MemPrO `-sl`. MemPrO's dummy membrane (`DUM`) beads are left out automatically; the protein without them is written to `protein.pdb` in the output folder. From an `oriented.pdb` written by MemPrO `-sl`, the membrane thickness (`-mt`) and, for a double membrane, the distance between the membranes and the outer thickness (`-dm`, `-mt_o`) are read from its `REMARK MemPrO` lines unless given on the command line.
 
 MemPrOD will output the following data:
 
@@ -70,7 +70,7 @@ MemPrOD takes the following flags as input:
 
 -h, --help : This will display a help message with all possible flags and some information on their use.
 
--f, --file_name : (Required) This is the name of the input file for the protein that you wish to predict deformations for. It must be a .pdb. In future support for .gro files may be added. The protein can be either atomistic or coarse grained. The code should detect which it is and ignore unknown atom/bead types, however in the case of an error please let me know and send me the file which caused it. It is recommended that the PDB files had no missing atoms as this can cause the predictions to be of lower quality.
+-f, --file_name : (Required) This is the name of the input file for the protein that you wish to predict deformations for. It can be a PDB (`.pdb`), GROMACS (`.gro`) or mmCIF (`.cif`, `.mmcif`) file; a `.gro` or `.cif` is read as in MemPrO (see `-f` in the MemPrO README) and written as `NAME_input.pdb` in the output folder, which is then used. From a `.gro` only the first frame and the residues MemPrO knows (with any `-res`) are read, so solvent, ions and lipids are left out. The protein can be either atomistic or coarse grained. The code should detect which it is and ignore unknown atom/bead types, however in the case of an error please let me know and send me the file which caused it. It is recommended that the PDB files had no missing atoms as this can cause the predictions to be of lower quality.
 
 -o, --output : This is the name of the output directory. The code will default to a folder called Deformations in the directory where the code is run.
 
