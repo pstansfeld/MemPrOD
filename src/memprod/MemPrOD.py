@@ -78,8 +78,42 @@ def is_dummy(line):
 #and its x,y the distance along the sphere from the z axis, in the same direction. The model then runs unchanged, its
 #springs acting on departures from the sphere, and the surfaces are rolled back for the output. Distances along the
 #sphere are exact at the midplane and off by height*curv elsewhere: 15% at the head groups for a radius of 130 A.
+#
+#With one curvature along x and another along y (MemPrO -cs two: a ridge if one is 0, a saddle if their signs differ) the
+#midplane is a patch of a torus. The heights are still exact. A torus cannot be laid flat either, unless it is a ridge:
+#the distances along x and y are adjusted (torus_spread) to be shared between the two directions as a sphere's are.
+#curv is one number, or two for x and y
+def curvatures(curv):
+	curv = np.ravel(np.asarray(curv,dtype=float))
+	return (float(curv[0]),float(curv[-1]))
+
+#Distance along a circle through the origin (centre at -1/curv) and height above it, for a point a along and h across,
+#and back
+def across_circle(a,h,curv):
+	if(curv == 0):
+		return a,h
+	return np.arctan2(curv*a,1+curv*h)/curv,(curv*(a*a+h*h)+2*h)/(1+np.hypot(curv*a,1+curv*h))
+
+def off_circle(arc,h,curv):
+	if(curv == 0):
+		return arc,h
+	return (1+curv*h)*np.sin(curv*arc)/curv,((1+curv*h)*np.cos(curv*arc)-1)/curv
+
+#Factors for distances u along x and v along y on a torus of Gaussian curvature gauss: to second order they make u,v the
+#direction and distance from the origin, as they are for a sphere
+def torus_spread(gauss,u,v):
+	a,b = gauss*u*u/3,gauss*v*v/6
+	return (1+b,1/(1+a)) if gauss > 0 else (1/(1-b),1-a)
+
 def unroll(xyz,curv):
 	xyz = np.asarray(xyz,dtype=float).reshape(-1,3)
+	curv_x,curv_y = curvatures(curv)
+	if(curv_x != curv_y):
+		v,h = across_circle(xyz[:,1],xyz[:,2],curv_y)
+		u,h = across_circle(xyz[:,0],h,curv_x)
+		by_u,by_v = torus_spread(curv_x*curv_y,u,v)
+		return np.stack((u*by_u,v*by_v,h),axis=1)
+	curv = curv_x
 	if(curv == 0):
 		return xyz.copy()
 	x,y,z = xyz.T
@@ -91,6 +125,16 @@ def unroll(xyz,curv):
 
 def roll(uvh,curv):
 	uvh = np.asarray(uvh,dtype=float).reshape(-1,3)
+	curv_x,curv_y = curvatures(curv)
+	if(curv_x != curv_y):
+		u,v = uvh[:,0],uvh[:,1]
+		for _ in range(60):
+			by_u,by_v = torus_spread(curv_x*curv_y,u,v)
+			u,v = (u+uvh[:,0]/by_u)/2,(v+uvh[:,1]/by_v)/2
+		x,h = off_circle(u,uvh[:,2],curv_x)
+		y,z = off_circle(v,h,curv_y)
+		return np.stack((x,y,z),axis=1)
+	curv = curv_x
 	if(curv == 0):
 		return uvh.copy()
 	u,v,h = uvh.T
@@ -102,6 +146,8 @@ def roll(uvh,curv):
 #The curvature (1/A) of MemPrO's dummy membrane, from its beads: the sphere on which each of its layers lies. MemPrO's
 #info_rank_N.txt gives the curvature to three decimals and with the sign it had before the protein was turned over
 #(-side, -flip); the beads give both as they are in the structure. 0 for a flat membrane
+#MemPrO 0.10 writes the curvatures along x and y in a REMARK line of its structure, which is used first
+CURVATURE_REMARK = re.compile(r"^REMARK +MEMPRO CURVATURE X Y +(\S+) +(\S+)")
 MIN_CURVATURE = 1.0/3000
 MAX_CURVATURE = 1.0/55
 def dummy_curvature(xyz):
@@ -414,7 +460,7 @@ def main():
 	parser.set_defaults(zshift=0)
 	parser.add_argument("-dm","--dual_membrane",help="Double membrane: the distance (A) between the membrane centres, as MemPrO -dm reports it (Iter-Membrane distance). Each membrane's deformations are predicted separately: the membrane at -z in Inner/, at +z in Outer/")
 	parser.set_defaults(dual_membrane=None)
-	parser.add_argument("-curv","--curvature",help="Curvature of the undeformed membrane in 1/A, for a protein oriented by MemPrO -c: positive for a dome (centre of the sphere at -z), negative for a bowl. auto (default) reads it from MemPrO's dummy membrane in the input; 0 for a flat membrane")
+	parser.add_argument("-curv","--curvature",help="Curvature of the undeformed membrane in 1/A, for a protein oriented by MemPrO -c: positive for a dome (centre of the sphere at -z), negative for a bowl. Two numbers with a comma between (-curv=X,Y) are the curvatures along x and y. auto (default) reads it from the input MemPrO wrote; 0 for a flat membrane")
 	parser.set_defaults(curvature="auto")
 	parser.add_argument("-zmax","--max_z_change",help="Furthest the undeformed membrane may move along z from the input's position, in A (Default: no limit for a flat membrane, 0 for a curved one, whose depth goes with its curvature)")
 	parser.set_defaults(max_z_change=None)
@@ -547,24 +593,42 @@ def main():
 	fn = input_as_pdb(args,orient_dir)
 
 	try:
-		curvature = None if args.curvature == "auto" else float(args.curvature)
+		curvature = None if args.curvature == "auto" else [float(c) for c in args.curvature.split(",")]
+		if(curvature is not None and len(curvature) not in (1,2)):
+			raise ValueError
 		max_z = None if args.max_z_change is None else float(args.max_z_change)
 	except ValueError:
-		print("ERROR: -curv must be auto or a number (1/A), and -zmax a number (A).")
+		print("ERROR: -curv must be auto, a number or two with a comma between (1/A), and -zmax a number (A).")
 		exit()
 	if(curvature is None):
 		curvature = 0.0
 		if(args.dual_membrane is None):
-			curvature = dummy_curvature([[float(l[30:38]),float(l[38:46]),float(l[46:54])] for l in open(fn) if is_dummy(l) and l[17:20] == "DUM"])
-	elif(args.dual_membrane is not None and curvature != 0):
+			with open(fn) as f:
+				lines = f.readlines()
+			remark = next((m for m in map(CURVATURE_REMARK.match,lines) if m),None)
+			if(remark is not None):
+				curvature = [float(c) for c in remark.groups()]
+			else:
+				curvature = dummy_curvature([[float(l[30:38]),float(l[38:46]),float(l[46:54])] for l in lines if is_dummy(l) and l[17:20] == "DUM"])
+	curv_x,curv_y = curvatures(curvature)
+	curved = curv_x != 0 or curv_y != 0
+	if(args.dual_membrane is not None and curved):
 		print("ERROR: -curv cannot be used with -dm.")
 		exit()
-	if(abs(curvature) > MAX_CURVATURE):
+	if(max(abs(curv_x),abs(curv_y)) > MAX_CURVATURE):
 		print("ERROR: -curv is too large: MemPrOD works to 50 A either side of the membrane's midplane, so its radius must be over "+str(round(1/MAX_CURVATURE))+" A.")
 		exit()
-	if(curvature != 0):
-		print("Curved membrane: a sphere of radius %.0f A, %s (%.6f 1/A)"%(1/abs(curvature),"dome" if curvature > 0 else "bowl",curvature))
-		max_z = 0.0 if max_z is None else max_z
+	if(curv_x != curv_y):
+		print("Curved membrane: curvature %.6f 1/A along x and %.6f along y (above 0 where it falls away from the protein's axis)"%(curv_x,curv_y))
+		if(max_z):
+			print("ERROR: -zmax is for a flat or spherical membrane; this one is held at the input's depth.")
+			exit()
+		#The curvatures are along x and y, so the grid is too
+		args.no_rotation = True
+	elif(curved):
+		print("Curved membrane: a sphere of radius %.0f A, %s (%.6f 1/A)"%(1/abs(curv_x),"dome" if curv_x > 0 else "bowl",curv_x))
+	if(curved and max_z is None):
+		max_z = 0.0
 
 	#MemPrO's oriented structure can be given as it is: its dummy membrane is left out
 	if(any(is_dummy(l) for l in open(fn))):
@@ -823,11 +887,11 @@ def main():
 		np.savez(locdir+"Ylin.npz",ys)
 		#For a curved membrane that moved by z (-zmax), what Insane4MemPrO needs is about the sphere the membrane is then
 		#on: the protein moved by -z, the radius longer by z and the distances along the sphere longer in proportion
-		grown = 1+curvature*start_z/5
+		grown = 1+curv_x*start_z/5
 		np.savez(memdir+"Xlin.npz",xs*grown)
 		np.savez(memdir+"Ylin.npz",ys*grown)
-		if(curvature != 0):
-			np.savez(memdir+"Curvature.npz",curvature/grown)
+		if(curved):
+			np.savez(memdir+"Curvature.npz",np.array([curv_x,curv_y])/grown)
 		elif(os.path.exists(memdir+"Curvature.npz")):
 			os.remove(memdir+"Curvature.npz")
 		#Membrane structure of every cell in one call, and NumPy for the per-cell work (one eager JAX call per
@@ -947,7 +1011,7 @@ def main():
 	surface_no = data[0]
 	map_to_beads = data[9]
 	
-	if(curvature != 0):
+	if(curved):
 		surf_poses = jnp.array(unroll(surf_poses,curvature))
 		poses = jnp.array(unroll(poses,curvature))
 	
@@ -1754,7 +1818,7 @@ def main():
 	if(final_dir is not None):
 		write_streamlined(args,orient_dir,final_dir)
 	elif(not args.no_topology):
-		if(curvature == 0):
+		if(not curved):
 			write_topology(args,orient_dir)
 		else:
 			print("Topology not written: its membrane boundaries are for flat membranes.")

@@ -52,6 +52,42 @@ class TestUnroll(unittest.TestCase):
         np.testing.assert_allclose(unroll(xyz @ rot.T, -0.009), unroll(xyz, -0.009) @ rot.T, atol=1e-9)
 
 
+class TestTwoCurvatures(unittest.TestCase):
+    """A curvature along x and another along y (MemPrO -cs two)."""
+
+    PAIRS = ((0.0164, 0.0107), (0.0125, 0.0), (0.0, -0.0125), (0.012, -0.008), (-0.0084, -0.008))
+
+    def test_round_trip(self):
+        xyz = np.random.default_rng(3).uniform(-45, 45, (2000, 3))
+        for pair in self.PAIRS:
+            self.assertLess(np.abs(roll(unroll(xyz, pair), pair) - xyz).max(), 1e-6)
+
+    def test_equal_curvatures_are_the_sphere(self):
+        xyz = np.random.default_rng(4).uniform(-45, 45, (200, 3))
+        np.testing.assert_array_equal(unroll(xyz, (0.01, 0.01)), unroll(xyz, 0.01))
+        # and the heights of nearly equal ones are nearly the sphere's
+        np.testing.assert_allclose(unroll(xyz, (0.01, 0.010001))[:, 2], unroll(xyz, 0.01)[:, 2], atol=0.01)
+
+    def test_ridge(self):
+        # a ridge along y of radius 80 A: a quarter of the way round it and 5 A outside
+        np.testing.assert_allclose(unroll([[85, 33, -80]], (1 / 80, 0)), [[40 * np.pi, 33, 5]], atol=1e-9)
+
+    def test_curvature_at_the_origin(self):
+        for kx, ky in self.PAIRS:
+            x, y = roll([[1, 0, 0]], (kx, ky))[0], roll([[0, 1, 0]], (kx, ky))[0]
+            self.assertAlmostEqual(-2 * x[2], kx, places=5)
+            self.assertAlmostEqual(-2 * y[2], ky, places=5)
+
+    def test_distances_hold_near_the_protein(self):
+        # 40 A from the axis, lengths on the membrane are within 6% of those on the map
+        for pair in self.PAIRS:
+            for ang in np.linspace(0, np.pi, 13):
+                at = 40 * np.array([np.cos(ang), np.sin(ang), 0])
+                step = [(roll([at + d], pair) - roll([at - d], pair))[0] / 0.02 for d in ([0.01, 0, 0], [0, 0.01, 0])]
+                stretch = np.linalg.svd(np.array(step), compute_uv=False)
+                self.assertLess(np.abs(stretch - 1).max(), 0.06)
+
+
 class TestDummyCurvature(unittest.TestCase):
 
     def test_curvature_and_sign(self):

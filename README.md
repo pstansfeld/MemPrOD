@@ -72,13 +72,13 @@ With `-dm` (two membranes) the output folder holds `Inner/` (the membrane at -z)
 
 ## Curved membranes
 
-A protein oriented by MemPrO `-c` sits in a membrane that is a sphere, for example a bowl for Piezo or an ATP synthase dimer. MemPrOD reads the sphere from MemPrO's dummy membrane in the input (or from `-curv`) and predicts the deformations about it. The protein is unrolled about the sphere, so that a bead's height is its height along the sphere's normal and its x,y the distance along the sphere from the z axis, and the model then runs as for a flat membrane.
+A protein oriented by MemPrO `-c` can sit in a curved membrane: a sphere, for example a bowl for Piezo, or one with a curvature along x and another along y, as for an ATP synthase dimer. MemPrOD reads the curvatures from the input MemPrO wrote (or from `-curv`) and predicts the deformations about that membrane. The protein is unrolled about it, so that a bead's height is its height along the membrane's normal and its x,y the distance along the membrane from the z axis, and the model then runs as for a flat membrane.
 
 * `Deformations.pdb` and the contact files are in the input's frame, so the surfaces can be viewed with the protein.
-* The maps (`Membrane_Data`, `LocData`, the .svg files), `All_beads.pdb` and `Surface.pdb` are unrolled. `Membrane_Data/Curvature.npz` holds the curvature (1/A), which Insane4MemPrO `-def` uses to build the system.
+* The maps (`Membrane_Data`, `LocData`, the .svg files), `All_beads.pdb` and `Surface.pdb` are unrolled. `Membrane_Data/Curvature.npz` holds the curvatures along x and y (1/A), which Insane4MemPrO `-def` uses to build the system.
 * The membrane's depth is held where MemPrO put it unless `-zmax` is given, as depth and curvature were fitted together.
 * The unrolling is exact at the midplane. Lateral distances elsewhere are out by the height over the radius, about 20% at the head groups for a radius of 100 A, so tight curvature is approximate. The radius must be over 55 A.
-* MemPrO's sphere bends equally in all directions. A ridge, such as the one ATP synthase dimers sit on, bends mainly in one; the deformations make up part of the difference.
+* Two unequal curvatures (MemPrO 0.10 or later) are unrolled as a patch of a torus. Distances are exact along the two axes and close to exact between them; the membrane is not turned about z in the fit, as its directions are fixed.
 * No topology is written, and `-dm` cannot be combined with it.
 
 ## Flags
@@ -122,7 +122,7 @@ MemPrOD takes the following flags as input:
 
 -notopo, --no_topology : Do not write the Topology folder.
 
--curv, --curvature : Curvature of the undeformed membrane in 1/angstrom, for a protein oriented by MemPrO `-c`: positive for a dome (the centre of the sphere at -z), negative for a bowl. `auto` reads it from MemPrO's dummy membrane in the input; 0 is a flat membrane. See [Curved membranes](#curved-membranes). (Default: auto)
+-curv, --curvature : Curvature of the undeformed membrane in 1/angstrom, for a protein oriented by MemPrO `-c`: positive for a dome (the centre of the sphere at -z), negative for a bowl. Two numbers with a comma between are the curvatures along x and y; write these with an equals sign, as in `-curv=-0.016,-0.011`. `auto` reads them from the input MemPrO wrote; 0 is a flat membrane. See [Curved membranes](#curved-membranes). (Default: auto)
 
 -zmax, --max_z_change : The furthest the undeformed membrane may move along z from the input's position, in angstroms. (Default: no limit for a flat membrane, 0 for a curved one)
 
