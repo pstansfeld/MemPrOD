@@ -72,6 +72,64 @@ def input_as_pdb(args,out_dir):
 def is_dummy(line):
 	return line.startswith(("ATOM","HETATM")) and line[17:21].strip() in ("DUM","PGL")
 
+#Curved membranes (MemPrO -c): MemPrOD's model is a membrane that is flat at rest. MemPrO's curved one is a sphere whose
+#midplane passes through the origin, with its centre on the z axis at z = -1/curv (so curv > 0 is a dome and curv < 0 a
+#bowl). The protein is therefore unrolled about that sphere: a bead's height becomes its height along the sphere's normal,
+#and its x,y the distance along the sphere from the z axis, in the same direction. The model then runs unchanged, its
+#springs acting on departures from the sphere, and the surfaces are rolled back for the output. Distances along the
+#sphere are exact at the midplane and off by height*curv elsewhere: 15% at the head groups for a radius of 130 A.
+def unroll(xyz,curv):
+	xyz = np.asarray(xyz,dtype=float).reshape(-1,3)
+	if(curv == 0):
+		return xyz.copy()
+	x,y,z = xyz.T
+	r = np.hypot(x,y)
+	rho = np.hypot(curv*r,1+curv*z)
+	arc = np.arctan2(abs(curv)*r,1+curv*z)/abs(curv)
+	scale = np.where(r > 1e-9,arc/np.maximum(r,1e-9),1.0)
+	return np.stack((x*scale,y*scale,(curv*r*r+2*z+curv*z*z)/(1+rho)),axis=1)
+
+def roll(uvh,curv):
+	uvh = np.asarray(uvh,dtype=float).reshape(-1,3)
+	if(curv == 0):
+		return uvh.copy()
+	u,v,h = uvh.T
+	arc = np.hypot(u,v)
+	rho = 1+curv*h
+	scale = np.where(arc > 1e-9,rho*np.sin(abs(curv)*arc)/(abs(curv)*np.maximum(arc,1e-9)),rho)
+	return np.stack((u*scale,v*scale,(rho*np.cos(curv*arc)-1)/curv),axis=1)
+
+#The curvature (1/A) of MemPrO's dummy membrane, from its beads: the sphere on which each of its layers lies. MemPrO's
+#info_rank_N.txt gives the curvature to three decimals and with the sign it had before the protein was turned over
+#(-side, -flip); the beads give both as they are in the structure. 0 for a flat membrane
+MIN_CURVATURE = 1.0/3000
+MAX_CURVATURE = 1.0/55
+def dummy_curvature(xyz):
+	xyz = np.asarray(xyz,dtype=float).reshape(-1,3)
+	if(len(xyz) < 50):
+		return 0.0
+	def misfit(curv):
+		h = np.sort(unroll(xyz,curv)[:,2])
+		#each layer is a run of heights with no gap over 2 A; the spread of every bead about its own layer's mean
+		layer = np.concatenate(([0],np.cumsum(np.diff(h) > 2.0)))
+		if(layer[-1] > 3): #MemPrO draws four
+			return np.inf
+		n = np.bincount(layer)
+		mean = np.bincount(layer,weights=h)/n
+		return np.sqrt(np.mean((h-mean[layer])**2))
+	curvs = np.arange(-250,251)*1e-4
+	fits = np.array([misfit(c) for c in curvs])
+	best = curvs[int(np.argmin(fits))]
+	for step in (2e-5,4e-6,1e-6):
+		near = best+step*np.arange(-6,7)
+		best = near[int(np.argmin([misfit(c) for c in near]))]
+	if(abs(best) < MIN_CURVATURE or misfit(0.0) < misfit(best)+0.05):
+		return 0.0
+	if(misfit(best) > 1.0):
+		print("WARNING: MemPrO's dummy membrane is neither flat nor a sphere; it is taken as flat")
+		return 0.0
+	return float(best)
+
 #What MemPrO -sl records in the REMARK lines of its oriented.pdb sets the membrane where the command line does not:
 #its thickness (-mt) and, for a double membrane, the distance between the membranes (-dm) and the outer thickness (-mt_o)
 def read_mempro_remarks(args):
@@ -356,6 +414,10 @@ def main():
 	parser.set_defaults(zshift=0)
 	parser.add_argument("-dm","--dual_membrane",help="Double membrane: the distance (A) between the membrane centres, as MemPrO -dm reports it (Iter-Membrane distance). Each membrane's deformations are predicted separately: the membrane at -z in Inner/, at +z in Outer/")
 	parser.set_defaults(dual_membrane=None)
+	parser.add_argument("-curv","--curvature",help="Curvature of the undeformed membrane in 1/A, for a protein oriented by MemPrO -c: positive for a dome (centre of the sphere at -z), negative for a bowl. auto (default) reads it from MemPrO's dummy membrane in the input; 0 for a flat membrane")
+	parser.set_defaults(curvature="auto")
+	parser.add_argument("-zmax","--max_z_change",help="Furthest the undeformed membrane may move along z from the input's position, in A (Default: no limit for a flat membrane, 0 for a curved one, whose depth goes with its curvature)")
+	parser.set_defaults(max_z_change=None)
 	parser.add_argument("-mt_o","--outer_membrane_thickness",help="With -dm, initial thickness of the membrane at +z in Angstroms (Default: -mt)")
 	parser.set_defaults(outer_membrane_thickness=None)
 	parser.add_argument("-sl","--streamlined",action="store_true",help="Write one file of coordinates only: deformed.pdb in the output directory, the protein with the predicted membrane surfaces as DUM beads. No maps, contact files, Membrane_Data (so no system can be built from it with Insane4MemPrO -def) or topology")
@@ -483,6 +545,26 @@ def main():
 		os.mkdir(orient_dir)
 	
 	fn = input_as_pdb(args,orient_dir)
+
+	try:
+		curvature = None if args.curvature == "auto" else float(args.curvature)
+		max_z = None if args.max_z_change is None else float(args.max_z_change)
+	except ValueError:
+		print("ERROR: -curv must be auto or a number (1/A), and -zmax a number (A).")
+		exit()
+	if(curvature is None):
+		curvature = 0.0
+		if(args.dual_membrane is None):
+			curvature = dummy_curvature([[float(l[30:38]),float(l[38:46]),float(l[46:54])] for l in open(fn) if is_dummy(l) and l[17:20] == "DUM"])
+	elif(args.dual_membrane is not None and curvature != 0):
+		print("ERROR: -curv cannot be used with -dm.")
+		exit()
+	if(abs(curvature) > MAX_CURVATURE):
+		print("ERROR: -curv is too large: MemPrOD works to 50 A either side of the membrane's midplane, so its radius must be over "+str(round(1/MAX_CURVATURE))+" A.")
+		exit()
+	if(curvature != 0):
+		print("Curved membrane: a sphere of radius %.0f A, %s (%.6f 1/A)"%(1/abs(curvature),"dome" if curvature > 0 else "bowl",curvature))
+		max_z = 0.0 if max_z is None else max_z
 
 	#MemPrO's oriented structure can be given as it is: its dummy membrane is left out
 	if(any(is_dummy(l) for l in open(fn))):
@@ -739,8 +821,15 @@ def main():
 		ys = np.linspace(-exy,exy,ny)
 		np.savez(locdir+"Xlin.npz",xs)
 		np.savez(locdir+"Ylin.npz",ys)
-		np.savez(memdir+"Xlin.npz",xs)
-		np.savez(memdir+"Ylin.npz",ys)
+		#For a curved membrane that moved by z (-zmax), what Insane4MemPrO needs is about the sphere the membrane is then
+		#on: the protein moved by -z, the radius longer by z and the distances along the sphere longer in proportion
+		grown = 1+curvature*start_z/5
+		np.savez(memdir+"Xlin.npz",xs*grown)
+		np.savez(memdir+"Ylin.npz",ys*grown)
+		if(curvature != 0):
+			np.savez(memdir+"Curvature.npz",curvature/grown)
+		elif(os.path.exists(memdir+"Curvature.npz")):
+			os.remove(memdir+"Curvature.npz")
 		#Membrane structure of every cell in one call, and NumPy for the per-cell work (one eager JAX call per
 		#operation per cell made this loop a large part of the run)
 		ms_all = np.array(jax.vmap(jax.vmap(get_mem_struc))(jnp.array(grid_in[:,:,1])))
@@ -782,7 +871,8 @@ def main():
 							bbp = float(gc[i,j,nn]) if bfacs else float((grid_in[i,j,0]+zp-z_dev)*pm1)
 							count += 1
 							pos = np.dot(rot_mat_inv,np.array([xs[i],ys[j],0]))
-							new_file.write(pdb_atom_line(count,"BB","DUM","Z",1,float(pos[0]),float(pos[1]),float(grid_in[i,j,0]+zp),1.0,bbp))
+							pos = roll([pos[0],pos[1],grid_in[i,j,0]+zp],curvature)[0]
+							new_file.write(pdb_atom_line(count,"BB","DUM","Z",1,float(pos[0]),float(pos[1]),float(pos[2]),1.0,bbp))
 		new_file.close()
 		np.savez(locdir+"BotBan.npz",BanGrid[:,:,0])
 		np.savez(locdir+"TopBan.npz",BanGrid[:,:,1])
@@ -856,6 +946,10 @@ def main():
 	bead_types = data[3]
 	surface_no = data[0]
 	map_to_beads = data[9]
+	
+	if(curvature != 0):
+		surf_poses = jnp.array(unroll(surf_poses,curvature))
+		poses = jnp.array(unroll(poses,curvature))
 	
 	
 	#Rotates the protein to minimise the overall size of the grid. This improves efficiency for wide proteins.
@@ -1131,7 +1225,7 @@ def main():
 				xyz.append([float(c[30:38]),float(c[38:46]),float(c[46:54])])
 				names.append(key[0])
 				res.append(nres)
-		xyz = np.dot(np.array(rot_mat),np.array(xyz).T).T if len(xyz) > 0 else np.zeros((0,3))
+		xyz = np.dot(np.array(rot_mat),unroll(xyz,curvature).T).T if len(xyz) > 0 else np.zeros((0,3))
 		return xyz,np.array(names),np.array(res,dtype=int)
 	
 	def fill_enclosed(bgrid,bgrid_o,acc):
@@ -1426,6 +1520,16 @@ def main():
 		return jax.vmap(jax.vmap(cell))(cell_x,cell_y)
 		
 	
+	#The membrane's depth zd. With -zmax it is how far the undeformed membrane, the mean of the grid's edge, sits from the
+	#input's position, kept below the limit by a tanh: the edge's mean is taken off, or the cells could move together instead
+	edge_i,edge_j = jnp.array(loop_inds_end[:,0]),jnp.array(loop_inds_end[:,1])
+	def bounded(zd):
+		return zd if max_z is None else max_z*jnp.tanh(zd/max(max_z,1e-9))
+	def depth(xy,zd):
+		if(max_z is None):
+			return zd
+		return bounded(zd)-jnp.mean(get_new_zs(xy,loop_inds)[edge_i,edge_j,0])
+	
 	#calculates the potential over all membrane segments
 	@jax.jit
 	def calc_graphs(xy,zd):
@@ -1442,7 +1546,7 @@ def main():
 		xy = in_xy[:grid_size_x*grid_size_y*2]
 		zd = in_xy[-1]/5
 		xy = xy.reshape((grid_size_x,grid_size_y,2))
-		return calc_graphs(xy,zd)
+		return calc_graphs(xy,depth(xy,zd))
 		
 	#setting up the total potential function
 	@jax.jit
@@ -1452,6 +1556,7 @@ def main():
 		xy = in_xy[:grid_size_x*grid_size_y*2]
 		zd = in_xy[-1]/5
 		xy = xy.reshape((grid_size_x,grid_size_y,2))
+		zd = depth(xy,zd)
 		return jnp.sum(calc_graphs(xy,zd))+jnp.sum(nbh_calc(xy,k,k2,zd))
 		
 	#differentiating using jax
@@ -1501,7 +1606,8 @@ def main():
 		new_zs = np.array(get_new_zs(jnp.array(new_zs),loop_inds))
 		total_z = np.mean(new_zs[loop_inds_end[:,0],loop_inds_end[:,1],0])
 		new_zs[:,:,0] -= total_z
-		start_z += total_z*5
+		if(max_z is None):
+			start_z += total_z*5
 		if(min_out.status == 2):
 			try_again = False
 		elif(min_out.status == 1):
@@ -1509,6 +1615,8 @@ def main():
 		else:
 			try_again=not min_out.success
 	
+	
+	start_z = float(bounded(start_z/5.0))*5
 	
 	print("Done in:", str(np.format_float_positional(time.time()-timer,precision=3))+"s")
 
@@ -1532,7 +1640,7 @@ def main():
 		k = float(args.k1_const)
 		k2 = float(args.k2_const)
 		xy = in_xy[:grid_size_x*grid_size_y*2].reshape((grid_size_x,grid_size_y,2))
-		zd = in_xy[-1]/5
+		zd = depth(xy,in_xy[-1]/5)
 		nb = nbh_calc(xy,k,k2,zd)
 		return jnp.array([jnp.sum(calc_graphs(xy,zd)),jnp.sum(nb[...,0]),jnp.sum(nb[...,1]),jnp.sum(block_graphs(xy,zd))])
 	flat_zs = np.zeros((grid_size_x,grid_size_y,2))
@@ -1548,6 +1656,11 @@ def main():
 	ef2 = [flat_at(z) for z in zfine]
 	e_flat,z_flat = float(np.min(ef2)),float(zfine[int(np.argmin(ef2))])
 	fparts = np.array(energy_parts(flat_vec(z_flat)))
+	if(os.environ.get("MEMPROD_SCAN")):
+		for z in np.arange(-30.0,30.01,3.0):
+			q = np.array(energy_parts(flat_vec(z)))
+			print("SCAN %6.1f contact %10.1f block %10.1f"%(z,q[0]-q[3],q[3]))
+	z_flat = float(bounded(z_flat))
 	nb_none = nbh_calc(jnp.array(flat_zs),float(args.k1_const),float(args.k2_const),0.0)
 	e_none = float(jnp.sum(nb_none))
 	parts = np.array(energy_parts(jnp.array(min_out.x)))
@@ -1641,7 +1754,10 @@ def main():
 	if(final_dir is not None):
 		write_streamlined(args,orient_dir,final_dir)
 	elif(not args.no_topology):
-		write_topology(args,orient_dir)
+		if(curvature == 0):
+			write_topology(args,orient_dir)
+		else:
+			print("Topology not written: its membrane boundaries are for flat membranes.")
 	
 	print("Total time:",str(np.format_float_positional(time.time()-tot_time,precision=3))+"s")
 
