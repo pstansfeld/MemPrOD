@@ -434,8 +434,8 @@ def main():
 	parser.add_argument("-o","--output",help="Name of the output directory (Default: Deformations)")
 	parser.add_argument("-ni","--iters",help="Number of minimisation iterations (Default: 300)")
 	parser.set_defaults(iters=300)
-	parser.add_argument("-min","--minimiser",choices=["bfgs","lbfgs"],help="Minimiser: bfgs (dense inverse Hessian, memory N^2 for N = 2 x grid cells) or lbfgs (limited memory, much faster when many runs share a machine) (Default: bfgs)")
-	parser.set_defaults(minimiser="bfgs")
+	parser.add_argument("-min","--minimiser",choices=["auto","bfgs","lbfgs"],help="Minimiser: bfgs (dense inverse Hessian, memory N^2 for N = 2 x grid cells) or lbfgs (limited memory, much faster when many runs share a machine). auto is bfgs, or lbfgs above 12,500 grid cells, where bfgs would need over 5 GB (Default: auto)")
+	parser.set_defaults(minimiser="auto")
 	parser.add_argument("-lbfgs_m","--lbfgs_memory",help="Number of (s,y) pairs L-BFGS keeps (Default: 10)")
 	parser.set_defaults(lbfgs_memory=10)
 	parser.add_argument("-ng","--grid_density",help="Spacing of grid points (Default: 3)")
@@ -1659,6 +1659,8 @@ def main():
 	try_again=True
 	while try_again:
 		x_start = np.concatenate((np.array(new_zs.flatten()),np.array([start_z])))
+		if(args.minimiser == "auto"):
+			args.minimiser = "lbfgs" if len(x_start) > 25000 else "bfgs"
 		if(args.minimiser == "lbfgs"):
 			min_out = lbfgs_minimize(nwrap_tpot,x_start,jac = nwrap_grad,gtol=0.002,maxiter=iters,m=int(args.lbfgs_memory))
 		else:

@@ -92,7 +92,7 @@ MemPrOD takes the following flags as input:
 
 -ni, --iters : Number of minimisation iterations. (Default: 300)
 
--min, --minimiser : The minimiser, bfgs or lbfgs. bfgs keeps the dense inverse Hessian (memory and time per step grow with the square of the number of membrane segments); lbfgs keeps only the last `-lbfgs_m` steps, so each step is much cheaper and many runs can share a machine or GPU. The predicted deformations agree to within the run-to-run variation of the minimiser. (Default: bfgs)
+-min, --minimiser : The minimiser: auto, bfgs or lbfgs. bfgs keeps the dense inverse Hessian (memory and time per step grow with the square of the number of membrane segments); lbfgs keeps only the last `-lbfgs_m` steps, so each step is much cheaper and many runs can share a machine or GPU. The predicted deformations agree to within the run-to-run variation of the minimiser. `auto` is bfgs, or lbfgs for a membrane of over 12,500 segments, where bfgs would need over 5 GB. (Default: auto)
 
 -lbfgs_m, --lbfgs_memory : With `-min lbfgs`, the number of past steps kept. (Default: 10)
 
