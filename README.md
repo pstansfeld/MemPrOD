@@ -70,6 +70,17 @@ MemPrOD will output the following data:
 
 With `-dm` (two membranes) the output folder holds `Inner/` (the membrane at -z) and `Outer/` (the membrane at +z), each with all of the above for that membrane, its part of the protein (`protein_part.pdb`) and `Membrane_Data/Membrane_centre.npz`, and a `Deformations.pdb` with both membranes' surfaces in the input's frame.
 
+## Curved membranes
+
+A protein oriented by MemPrO `-c` can sit in a curved membrane: a sphere, for example a bowl for Piezo, or one with a curvature along x and another along y, as for an ATP synthase dimer. MemPrOD reads the curvatures from the input MemPrO wrote (or from `-curv`) and predicts the deformations about that membrane. The protein is unrolled about it, so that a bead's height is its height along the membrane's normal and its x,y the distance along the membrane from the z axis, and the model then runs as for a flat membrane.
+
+* `Deformations.pdb` and the contact files are in the input's frame, so the surfaces can be viewed with the protein.
+* The maps (`Membrane_Data`, `LocData`, the .svg files), `All_beads.pdb` and `Surface.pdb` are unrolled. `Membrane_Data/Curvature.npz` holds the curvatures along x and y (1/A), which Insane4MemPrO `-def` uses to build the system.
+* The membrane's depth is held where MemPrO put it unless `-zmax` is given, as depth and curvature were fitted together.
+* The unrolling is exact at the midplane. Lateral distances elsewhere are out by the height over the radius, about 20% at the head groups for a radius of 100 A, so tight curvature is approximate. The radius must be over 55 A.
+* Two unequal curvatures (MemPrO 0.10 or later) are unrolled as a patch of a torus. Distances are exact along the two axes and close to exact between them; the membrane is not turned about z in the fit, as its directions are fixed.
+* No topology is written, and `-dm` cannot be combined with it.
+
 ## Flags
 MemPrOD takes the following flags as input:
 
@@ -81,7 +92,7 @@ MemPrOD takes the following flags as input:
 
 -ni, --iters : Number of minimisation iterations. (Default: 300)
 
--min, --minimiser : The minimiser, bfgs or lbfgs. bfgs keeps the dense inverse Hessian (memory and time per step grow with the square of the number of membrane segments); lbfgs keeps only the last `-lbfgs_m` steps, so each step is much cheaper and many runs can share a machine or GPU. The predicted deformations agree to within the run-to-run variation of the minimiser. (Default: bfgs)
+-min, --minimiser : The minimiser: auto, bfgs or lbfgs. bfgs keeps the dense inverse Hessian (memory and time per step grow with the square of the number of membrane segments); lbfgs keeps only the last `-lbfgs_m` steps, so each step is much cheaper and many runs can share a machine or GPU. The predicted deformations agree to within the run-to-run variation of the minimiser. `auto` is bfgs, or lbfgs for a membrane of over 12,500 segments, where bfgs would need over 5 GB. (Default: auto)
 
 -lbfgs_m, --lbfgs_memory : With `-min lbfgs`, the number of past steps kept. (Default: 10)
 
@@ -110,6 +121,10 @@ MemPrOD takes the following flags as input:
 -sl, --streamlined : Write a single file of coordinates only: `deformed.pdb` in the output folder, holding the protein followed by the predicted upper and lower surface of each membrane as `DUM` beads (B-factor: how far the surface moved out from (+) or in towards (-) the membrane centre, in angstroms). The input's `REMARK MemPrO` lines, the run command and how far the membrane moved along z are at its head. None of the other outputs are written (maps, contact files, LocData, Membrane_Data, Topology), so a system with the deformations cannot be built from it with Insane4MemPrO `-def`. The deformations are the same as in a normal run.
 
 -notopo, --no_topology : Do not write the Topology folder.
+
+-curv, --curvature : Curvature of the undeformed membrane in 1/angstrom, for a protein oriented by MemPrO `-c`: positive for a dome (the centre of the sphere at -z), negative for a bowl. Two numbers with a comma between are the curvatures along x and y; write these with an equals sign, as in `-curv=-0.016,-0.011`. `auto` reads them from the input MemPrO wrote; 0 is a flat membrane. See [Curved membranes](#curved-membranes). (Default: auto)
+
+-zmax, --max_z_change : The furthest the undeformed membrane may move along z from the input's position, in angstroms. (Default: no limit for a flat membrane, 0 for a curved one)
 
 -norot, --no_rotation : Keep the protein's x,y axes for the grid instead of turning the protein about z to fit the grid to it. Set by `-dm` for each membrane.
 
